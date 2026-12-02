@@ -1,0 +1,803 @@
+User-visible Codex conversation through the final submission-check request.
+Exported from the recorded message events in chronological order. Project-root paths are displayed as ./ for portability. Historical links and line numbers refer to the working tree at the time.
+
+--- User ---
+
+We are working on a take-home exercise for a Product Engineer position at Infinite Lambda.
+
+
+
+The assignment is to build a converter that translates Informatica PowerCenter mapping XML into semantically equivalent dbt SQL models.
+
+
+
+The expected effort is approximately four hours.
+
+
+
+I will provide the original assignment requirements below. Treat them as the source of truth throughout the development process.
+
+
+
+Our objectives are:
+
+- Understand the PowerCenter mapping and its transformation semantics.
+- Derive dbt models programmatically from the XML.
+- Avoid hard-coded Jaffle Shop-specific SQL or transformation logic.
+- Validate the generated models against reference data and expected results.
+- Deliver a maintainable, reproducible, and tested solution.
+- Document assumptions, limitations, and potential correctness issues.
+
+Working agreement:
+
+- Do not silently introduce assumptions.
+- Distinguish verified facts from hypotheses.
+- Explain significant architectural decisions and their trade-offs.
+- Do not introduce unnecessary dependencies or abstractions.
+- Do not silently ignore unsupported transformations.
+- Do not claim that something works unless it has been verified.
+- Report validation failures and uncertainty explicitly.
+
+Before writing any implementation code, analyze the assignment and extract its functional requirements, non-functional requirements, acceptance criteria, and deliverables.
+
+
+
+Identify ambiguities and potential technical risks. Do not resolve them through speculation.
+
+
+
+We will proceed incrementally, with review checkpoints between stages.
+
+
+
+Here is the original assignment:
+
+# Assignment
+
+# **Take-home exercise: Informatica PowerCenter to dbt converter**
+
+This exercise is part of our interview process for the Product Engineer role. Plan for about four hours of work. You have one week from receipt to return it.
+
+
+
+## **What we are asking**
+
+Build a small tool that converts an Informatica PowerCenter mapping into an equivalent dbt model. We have attached one sample PowerCenter mapping file in XML to work from. Download the demo XML workflow here: [https://github.com/infinitelambda/flowline-pwc-demo](https://github.com/infinitelambda/flowline-pwc-demo)
+
+
+
+The workflow is based on the dbt Jaffle Shop demo project, which is public. You can check it out for more context: run it, look at its models, and check your converter's output against it. Build a converter that derives the dbt model from the XML. Do not hard-code the jaffle shop output, because we are assessing the conversion logic, not the final SQL.
+
+
+
+You are not expected to know either tool in advance. Part of what we want to see is how you get up to speed on an unfamiliar system, so the reading below is enough to start.
+
+
+
+## **Background**
+
+**Informatica PowerCenter** is an ETL tool. A *mapping* describes how data moves from source tables to target tables through a chain of transformations (filters, joins, lookups, aggregations, and so on). Mappings can be exported as XML, which is the format we have given you.
+
+- Mappings overview: [https://docs.informatica.com/data-integration/powercenter/10-5/designer-guide/mappings/mappings-overview.html](https://docs.informatica.com/data-integration/powercenter/10-5/designer-guide/mappings/mappings-overview.html)
+- Transformation guide: [https://docs.informatica.com/data-integration/powercenter/10-5/transformation-guide/preface.html](https://docs.informatica.com/data-integration/powercenter/10-5/transformation-guide/preface.html)
+
+**dbt** transforms data already in a warehouse using SQL. A dbt *model* is a single SQL select statement in a .sql file that dbt turns into a table or view. Models can reference each other, and you can attach tests and documentation.
+
+- What is dbt: [https://docs.getdbt.com/docs/introduction](https://docs.getdbt.com/docs/introduction)
+- About dbt models: [https://docs.getdbt.com/docs/build/models](https://docs.getdbt.com/docs/build/models)
+- SQL models: [https://docs.getdbt.com/docs/build/sql-models](https://docs.getdbt.com/docs/build/sql-models)
+- Quickstart guides: [https://docs.getdbt.com/guides](https://docs.getdbt.com/guides)
+- Jaffle shop reference project (runs locally with DuckDB in about a minute): [https://github.com/dbt-labs/jaffle_shop_duckdb](https://github.com/dbt-labs/jaffle_shop_duckdb)
+
+## **The task**
+
+- Read the sample PowerCenter XML and work out what the mapping does.
+- Build a converter, in any language you choose, that reads a PowerCenter mapping XML and produces an equivalent dbt model.
+- Include tests. You can check your output against the jaffle shop reference project.
+- Handle what you reasonably can in the time. We care more about how you reason about the problem than about full coverage.
+
+## **Using coding agents**
+
+We expect you to use coding agents such as Claude Code or Cursor. This is how the team works day to day, and we want to see how you use them. If you do not have access to a tool, tell us and we may be able to provide access or refund you for your spend.
+
+
+
+## **What to submit**
+
+A GitHub repository (public, or private with access granted to [GitHub handles]) or a zipped folder, with a short README that covers:
+
+- How to run it.
+- What you assumed, and what you chose not to handle.
+- Where the converter is most likely to produce wrong output.
+- Where a coding agent got something wrong, and how you caught it.
+- The prompts you gave the coding agent, starting with your initial prompt. If your tool can export the full agent conversation, include it as a file in the repository.
+- A short outline of the process you followed with the agent to build the solution.
+
+## **What we are looking for**
+
+- You understand the code you submit and can explain any part of it.
+- Sensible handling of the conversion, with a clear view of where it breaks.
+- Clear reasoning in the README.
+
+
+--- Assistant ---
+
+I’ll inspect the supplied XML and the linked reference project, then use what they show to separate the assignment requirements from decisions we need to review.
+
+--- Assistant ---
+
+## Checkpoint 1 — Requirements and scope
+
+The central requirement is **semantic equivalence for the mappings the converter claims to support**. The SQL must follow from the XML’s field connections, expressions, and transformation settings. A reviewer should be able to change a connection or expression in the XML and see the corresponding change in the generated model and its results.
+
+The first scope decision is **which targets to support in four hours**. The assignment describes a mapping and a model in the singular. The supplied export contains three mappings and sixteen targets. The brief explicitly allows partial coverage and asks us to explain its limits.
+
+### What the sample establishes
+
+| Mapping | Targets in the XML | Examples of work a converter must recognize |
+|---|---:|---|
+| `m_FL_JS_STAGING_FULL` | 6 | Raw-to-staging projections, expressions, a supplies/products join, and a locations path with a Router and Union |
+| `m_FL_JS_MARTS_CORE` | 5 | Joins, grouped aggregations, and a customer order number calculated with local variable ports |
+| `m_FL_JS_MARTS_ENRICHED` | 5 | Filters, joins, aggregations, and derived customer, product, order, and store metrics |
+
+The export declares Oracle sources and targets. Its workflow links the staging, core, and enriched sessions in that order, then invokes a command task. Across the mappings there are eight transformation types. One important detail is that the two Union nodes have XML type `Custom Transformation` and identify themselves through `TEMPLATENAME="Union Transformation"`. Dispatching on `TYPE` alone would miss that distinction. These are findings from the export. PowerCenter runtime behavior and output rows have yet to be verified. [Sample XML](./FLOWLINE_DEMO_JAFFLESHOP.xml) · [Sample README](./README.md)
+
+### Functional requirements
+
+| Requirement | Source |
+|---|---|
+| Read the PowerCenter XML, identify the requested mapping or targets, and explain how their data is produced. The selection interface is an open design choice. | Assignment |
+| Generate dbt SQL programmatically. Target columns, source fields, connections, and transformation behavior must come from the input. Jaffle Shop-specific SQL or conversion rules are expressly excluded. | Assignment |
+| For supported paths, preserve the observable result, including projected values, filtered rows, join multiplicity, grouping, and any ordering that affects a calculated value. Emit a dbt SQL model as a `.sql` file containing a select statement. | Assignment and [dbt SQL model definition](https://docs.getdbt.com/docs/build/sql-models) |
+| Include automated tests. The assignment permits comparison with Jaffle Shop. Our working agreement additionally requires validation against reference data and expected results. | Assignment and working agreement |
+| Surface unsupported behavior and identify which output it affects. Report failed comparisons and limits on verification explicitly. | Working agreement |
+
+### Non-functional requirements
+
+- **Scope and schedule.** Aim for about four hours of effort. Submission is due one week from receipt. No receipt date is given here.
+- **Maintainability and explainability.** The candidate must be able to explain every part of the submitted code. Significant design choices need a rationale and a trade-off. The language is open, and dependencies and abstractions should earn their place.
+- **Reproducibility.** A reviewer should be able to obtain the inputs, run the converter, and repeat the tests and result comparisons from the README.
+- **Traceability.** Record assumptions, unsupported cases, validation evidence, prompts, and the actual process used with the agent. Review each stage before proceeding to the next.
+
+### Proposed acceptance criteria
+
+These are concrete checks for the stated requirements. The target set and execution environment still need review.
+
+1. **Run from a clean checkout.** Follow the documented commands to convert the agreed targets, compile the generated models with the chosen dbt adapter, and execute them against declared inputs.
+2. **Demonstrate that XML drives the result.** Use a small fixture with unrelated table and field names. Change one connector or expression and verify the corresponding output values change. This catches a converter that happens to produce the right SQL for the supplied file.
+3. **Compare actual data with independently established expectations.** Check target columns, values, nulls, and duplicate counts. Compare rows without assuming a presentation order, while testing sequence-dependent *values* explicitly. Record the input data and how the expected results were obtained.
+4. **Exercise an unsupported path.** Put an unsupported operation on a path feeding a target. The conversion result should identify the target and offending operation, and the affected model must not be presented as successfully converted.
+5. **Account for coverage.** For the supplied export, list which targets were converted, which were executed and compared, which were excluded, and any mismatches. Successful dbt compilation alone establishes only that the model compiles.
+
+### Ambiguities and correctness risks
+
+| Open question | Why it matters |
+|---|---|
+| **What is the conversion unit and output boundary?** | One mapping can write several targets. The brief leaves open target selection, one model per target versus intermediate models, and whether to generate a complete dbt project. |
+| **Which environment defines equivalence?** | The XML declares Oracle, while the suggested reference runs on DuckDB. The adapter, source bindings, and expected treatment of decimals, dates, nulls, and target casts need to be explicit before we can interpret a mismatch. |
+| **Which reference results are comparable?** | The sample README points to `dbt-labs/jaffle-shop`, while the assignment points to `dbt-labs/jaffle_shop_duckdb`. Matching inputs, model grain, expressions, and expected outputs have yet to be established. A shared model name is insufficient evidence. [Sample README](./README.md) · [Assignment’s DuckDB reference](https://github.com/dbt-labs/jaffle_shop_duckdb) |
+| **How do field lineage and row multiplicity survive translation?** | Repeated source instances, renamed ports, Router output groups, Union inputs, and Joiner roles all appear in the export. Resolving fields by name alone could bind the wrong input. Losing a branch, choosing the wrong outer-join side, or removing duplicates could yield plausible totals on ordinary test data. |
+| **Which operations depend on row order or prior state?** | `EXP_CUSTOMER_ORDER_NUM` assigns `v_PREV_CUSTOMER_ID` and uses a self-referencing `v_ORDER_SEQUENCE`. The names suggest a business intention, but they do not establish initialization, evaluation order, or tie behavior. Translating this directly to `row_number()` would be an unverified assumption. [Expression definition](./FLOWLINE_DEMO_JAFFLESHOP.xml:3576) |
+| **Does equivalence cover mapping rows or the final loaded database state?** | The export includes sessions and a command task. The task asks for dbt models. We need to inspect whether session settings alter any selected target’s rows and state which workflow or load effects fall outside the claim. |
+
+### Submission deliverables
+
+- A public GitHub repository, a private repository with reviewer access, or a zip containing the converter and tests. The supplied assignment text uses a placeholder for the private-repository reviewer handles.
+- A short README with run and validation instructions, assumptions, unsupported cases, likely sources of wrong output, and a short account of the development process.
+- The prompts supplied to the coding agent, beginning with this initial prompt, plus the full conversation as a file if the tool supports export.
+- A factual account of where the agent got something wrong and how it was caught. No such incident has been established at this checkpoint.
+
+**Recommended next checkpoint:** trace field-level lineage for one simple target and one target with a join or branch, then identify independent expected rows for each. That gives us evidence for choosing a four-hour implementation scope and adapter before committing to an architecture. This stage was read-only. No files were changed, and no converter or reference models were run.
+
+--- User ---
+
+Before choosing the architecture or implementation approach, conduct a focused technical investigation using the official documentation referenced in the assignment.
+
+
+
+Review:
+
+
+
+Informatica PowerCenter:
+
+- [https://docs.informatica.com/data-integration/powercenter/10-5/designer-guide/mappings/mappings-overview.html](https://docs.informatica.com/data-integration/powercenter/10-5/designer-guide/mappings/mappings-overview.html)
+- [https://docs.informatica.com/data-integration/powercenter/10-5/transformation-guide/preface.html](https://docs.informatica.com/data-integration/powercenter/10-5/transformation-guide/preface.html)
+
+dbt:
+
+- [https://docs.getdbt.com/docs/introduction](https://docs.getdbt.com/docs/introduction)
+- [https://docs.getdbt.com/docs/build/models](https://docs.getdbt.com/docs/build/models)
+- [https://docs.getdbt.com/docs/build/sql-models](https://docs.getdbt.com/docs/build/sql-models)
+- [https://docs.getdbt.com/guides](https://docs.getdbt.com/guides)
+
+Reference repositories:
+
+- [https://github.com/infinitelambda/flowline-pwc-demo](https://github.com/infinitelambda/flowline-pwc-demo)
+- [https://github.com/dbt-labs/jaffle_shop_duckdb](https://github.com/dbt-labs/jaffle_shop_duckdb)
+
+Investigate:
+
+1. PowerCenter mapping structure, transformation instances, ports, connectors, and execution semantics.
+2. How PowerCenter expressions differ from standard SQL.
+3. How dbt represents models, sources, dependencies, and materializations.
+4. Existing libraries that could assist with XML parsing, expression translation, dependency resolution, and SQL generation.
+5. Existing PowerCenter-to-SQL or PowerCenter-to-dbt conversion approaches.
+
+Evaluate build-versus-reuse trade-offs without delegating the core conversion logic to an existing converter.
+
+
+
+For each important finding, provide its source. Explicitly identify documentation that could not be accessed or verified.
+
+
+
+Do not implement anything yet.
+
+
+--- Assistant ---
+
+I’ll check the official guides against the actual export, then review what existing libraries and converters cover. I’ll flag inaccessible sources and distinguish documented behavior from conclusions that would still need a runtime test.
+
+--- Assistant ---
+
+## Technical investigation checkpoint
+
+Three findings affect the scope of the exercise. First, the XML records **field-level connections**: a target column can acquire its name through a connector even when there is no expression to translate. Second, some expressions depend on **the order in which PowerCenter evaluates ports and processes rows**. Third, the linked DuckDB project uses a different set of raw tables from the XML export, which limits its use as a reference for expected results. [Sample connectors](./FLOWLINE_DEMO_JAFFLESHOP.xml:597) · [Informatica port evaluation example](https://knowledge.informatica.com/s/article/16322?language=en_US) · [DuckDB reference project](https://github.com/dbt-labs/jaffle_shop_duckdb/blob/duckdb/README.md)
+
+### 1. PowerCenter structure and execution
+
+| Finding | Consequence for conversion |
+|---|---|
+| **Definitions, instances, and ports are distinct.** A mapping uses instances of sources, targets, and transformations. Ports carry fields. In the export, a `CONNECTOR` identifies both `(FROMINSTANCE, FROMFIELD)` and `(TOINSTANCE, TOFIELD)`. | The verified path for one column is `RAW_CUSTOMERS.ID → SQ_RAW_CUSTOMERS.ID → STG_CUSTOMERS.CUSTOMER_ID`. The final rename comes entirely from the connector. Looking up expressions or matching column names would miss it. [PowerCenter 10.5 Designer Guide, “Connecting Mapping Objects”](https://docs.informatica.com/content/dam/source/GUID-B/GUID-B54ED1F4-60B8-4F11-8E22-48C4BECE109A/30/en/PC_1050_DesignerGuide_en.pdf#page=115) · [Source connection](./FLOWLINE_DEMO_JAFFLESHOP.xml:631) · [Target connection](./FLOWLINE_DEMO_JAFFLESHOP.xml:597) |
+| **A transformation’s settings can change its relational meaning.** Source Qualifiers have settings for a SQL query and source filter. Joiners have a join type and master/detail roles. In a PowerCenter `Master Outer Join`, the **detail** input supplies the preserved rows. The export contains both normal and master outer joins. | Treating every qualifier as a table scan or assigning the left side of a join from XML element order can change results. A useful join fixture needs an unmatched row on **each** side. [PowerCenter Transformation Guide, “Defining the Join Type”](https://docs.informatica.com/content/dam/source/GUID-8/GUID-8C8FEE2A-EB08-4723-BCF2-1F87C12A9341/31/en/PC_105_TransformationGuide_en.pdf) · [Qualifier settings](./FLOWLINE_DEMO_JAFFLESHOP.xml:94) · [Sample outer join](./FLOWLINE_DEMO_JAFFLESHOP.xml:1350) |
+| **Groups also carry meaning.** The locations Router declares three named output predicates and a default group. PowerCenter Routers can send one row to multiple matching groups. The Union transformation combines branch rows with `UNION ALL` semantics. This export serializes it as a `Custom Transformation` with a Union template name. | Follow the connected output group and its ports. A first-match `CASE` loses overlapping matches, and SQL `UNION` removes duplicates. The three region equality predicates in this sample would conceal the first error in a test. [PowerCenter Transformation Guide, Router and Union chapters](https://docs.informatica.com/content/dam/source/GUID-8/GUID-8C8FEE2A-EB08-4723-BCF2-1F87C12A9341/31/en/PC_105_TransformationGuide_en.pdf) · [Router groups](./FLOWLINE_DEMO_JAFFLESHOP.xml:274) · [Union template](./FLOWLINE_DEMO_JAFFLESHOP.xml:368) |
+| **Workflow order and field lineage answer different questions.** The workflow runs staging, core, and enriched sessions, followed by a command task. Sessions also carry writer settings, including a target truncation option. | A query can reproduce the rows delivered to a target for one input snapshot. Equivalence of the stored table after repeated loads is a separate claim requiring writer settings and initial target state. A workflow sequencing edge alone does not establish that one model reads another. [Demo workflow overview](https://github.com/infinitelambda/flowline-pwc-demo) · [Session writer setting](./FLOWLINE_DEMO_JAFFLESHOP.xml:895) |
+
+### 2. PowerCenter expressions and SQL
+
+**Variable ports are the highest-risk example in this export.** Informatica documents evaluation of input ports, then variable ports in their defined order, then output ports. Its previous-row example relies on reading a variable *before* another port overwrites it. In `EXP_CUSTOMER_ORDER_NUM`, the XML assigns `CUSTOMER_ID` to `v_PREV_CUSTOMER_ID` **before** the sequence expression compares the two. Applying the documented rule, that comparison appears to use the current customer ID on both sides for a non-null input. This is a source-based inference. A per-customer `row_number()` would encode a reset that the inspected expression does not establish. Exact emitted sequences, including initialization and null cases, remain unverified. [Informatica worked example](https://knowledge.informatica.com/s/article/16322?language=en_US) · [Sample variable ports in declaration order](./FLOWLINE_DEMO_JAFFLESHOP.xml:3576)
+
+**A familiar function name can hide different defaults.** Informatica’s 10.2 language reference documents a two-argument `IIF`: when the condition is false, the omitted result becomes zero for a numeric true branch, an empty string for a string branch, or null for a date/time branch. A SQL `CASE` with no `ELSE` returns null. Snowflake explicitly records defaulting the omitted branch to null as a conversion difference. This is a documented example of the risk. The exact Informatica language-reference edition verified for this rule was 10.2. [Informatica language reference, `IIF`](https://docs.informatica.com/content/dam/source/GUID-B/GUID-B280EAC3-3E82-40EB-923E-61F1F72E2DC4/22/en/PC_102_TransformationLanguageReference_en.pdf#page=97) · [Snowflake functional difference SSC-FDM-INF0003](https://docs.snowflake.com/en/migrations/aim-for-datawarehouses/code-conversion/issues-and-troubleshooting/functional-difference/informaticaFDM)
+
+**Output types and format strings matter even on a simple path.** `EXP_ORDERS` formats `ORDERED_AT` using `DD-MM-YY` and parses the result with the same mask. It also divides three monetary inputs by 100, declaring two outputs as `double` and one as `decimal(12,2)`. A date cast and a generic SQL division are plausible translations. Their equivalence still needs tests for century boundaries, fractional results, precision, and nulls on the selected adapter. [Exported expressions and port types](./FLOWLINE_DEMO_JAFFLESHOP.xml:106)
+
+### 3. What dbt represents
+
+| dbt concept | Documented behavior and implication |
+|---|---|
+| **SQL model** | A `.sql` model defines a query. dbt compiles its Jinja and uses the selected adapter and materialization to build it. Compilation can establish that references resolve and SQL is generated. Comparing executed rows is still necessary to establish the mapping result. [Introduction](https://docs.getdbt.com/docs/introduction) · [Models](https://docs.getdbt.com/docs/build/models) · [SQL models](https://docs.getdbt.com/docs/build/sql-models) |
+| **Source** | A project can declare an externally loaded table in YAML. `source()` resolves its relation and records a dependency. This fits an Oracle source made available in a test warehouse, provided the logical source is explicitly bound to the corresponding physical data. [dbt sources](https://docs.getdbt.com/docs/build/sources) |
+| **Model dependency** | `ref()` resolves a project resource to a relation and records a dependency in dbt’s graph. A staging target consumed by another mapping is a candidate for `ref()` once its producer and consumer are matched. A similar table name or an earlier workflow step is insufficient evidence for that match. [dbt `ref()`](https://docs.getdbt.com/reference/dbt-jinja-functions/ref) · [Sample staging source definitions](./FLOWLINE_DEMO_JAFFLESHOP.xml:1014) |
+| **Materialization** | A view, table, incremental model, and ephemeral model have different persistence and rebuild behavior. An ephemeral model can be compiled into a downstream query. A PowerCenter target declaration alone cannot determine the appropriate behavior on a second dbt run. [dbt materializations](https://docs.getdbt.com/docs/build/materializations) · [dbt guides](https://docs.getdbt.com/guides) |
+
+### 4. Build versus reuse
+
+These are candidate tools, using Python’s ecosystem for a concrete comparison. No language or dependency has been selected.
+
+| Concern | What an existing library provides | What the exercise still requires |
+|---|---|---|
+| XML parsing | Standard-library `ElementTree` reads elements, attributes, and child order and decodes XML entities. It can expose `&apos;` in a date mask as an ordinary quote without custom unescaping. [ElementTree documentation](https://docs.python.org/3/library/xml.etree.elementtree.html) | Resolve definitions, instances, ports, groups, and connector endpoints. A successful XML parse says nothing about a missing port or an ambiguous source binding. |
+| Dependency resolution | Standard-library `graphlib.TopologicalSorter` orders nodes from predecessor relationships and detects cycles. [Python `graphlib`](https://docs.python.org/3/library/graphlib.html) | Decide what each node and edge means. A connector between instances and a local variable retaining prior-row state are different dependencies. Sending both through the same cycle check would misclassify valid stateful expressions. |
+| Expression parsing | Lark parses a supplied grammar and produces a syntax tree. It could handle nesting, literals, and operator precedence without ad hoc string replacements. The cost is a dependency and a grammar to maintain. [Lark documentation](https://lark-parser.readthedocs.io/en/stable/) | Define the supported PowerCenter grammar, type rules, function behavior, and diagnostics. A small hand-written parser is also viable for a deliberately narrow subset. Either approach needs to reject unsupported expressions in full. |
+| SQL generation | SQLGlot provides SQL expression trees, dialect-aware generation, parsing, and transpilation. This is useful for constructing or inspecting warehouse SQL, including actual SQL embedded in a qualifier. [SQLGlot project](https://github.com/tobymao/sqlglot) | Translate PowerCenter semantics into relational operations first. SQLGlot documents SQL dialects. Its documentation does not establish support for PowerCenter port evaluation or its expression language. Direct rendering could cost less for a small subset, at the price of owning quoting, parentheses, and dialect behavior. |
+
+### 5. Existing conversion approaches
+
+- **Informatica pushdown optimization** translates eligible transformation logic into database SQL during session execution. Eligibility depends on the transformations and database, and the Integration Service can execute remaining work. This provides a useful precedent for identifying which operations are expressible on a given database. It produces runtime SQL within a configured PowerCenter environment. [Informatica Advanced Workflow Guide, “Pushdown Optimization”](https://docs.informatica.com/content/dam/source/GUID-C/GUID-C8BED160-70C5-4C88-BDF6-800DF653A287/39/en/PC_1056_AdvancedWorkflowGuide_en.pdf#page=70)
+- **Snowflake’s PowerCenter-to-dbt conversion** documents mapping targets becoming dbt models and workflows becoming Snowflake task graphs. Its published list of functional differences is particularly relevant: a converter can emit executable SQL while changing expression behavior. The documentation provides comparison cases for our tests. I did not run the product or use it to translate the sample. [Snowflake dbt output mapping](https://docs.snowflake.com/en/migrations/aim-for-datawarehouses/code-conversion/translation-references/informatica/dbt/README) · [Documented functional differences](https://docs.snowflake.com/en/migrations/aim-for-datawarehouses/code-conversion/issues-and-troubleshooting/functional-difference/informaticaFDM)
+
+### Reference data and verification limits
+
+**The DuckDB project cannot serve as a whole-export result baseline as supplied.** Its README describes customers, orders, and payments. The XML’s six raw source definitions are customers, orders, items, products, supplies, and stores. Even the customer path needs a field comparison: the export reads a single `NAME` field. The DuckDB project is useful for exercising dbt locally. A result comparison needs matching input columns, rows, and transformation rules for each target being compared. For sample-specific behavior, a small fixture with independently worked expected rows would provide clearer evidence. [DuckDB project README](https://github.com/dbt-labs/jaffle_shop_duckdb/blob/duckdb/README.md) · [Exported raw schemas](./FLOWLINE_DEMO_JAFFLESHOP.xml:6)
+
+**Access limits.** The two Informatica HTML URLs supplied in the assignment were inaccessible. I used indexed sections of Informatica’s official 10.5 Designer and Transformation Guide PDFs and its support knowledge base. A direct download of the Transformation Guide returned HTTP 403. All four requested dbt pages and both repository pages were accessible. No PowerCenter session, dbt model, or third-party converter was executed. No project files were changed, and architecture selection remains open. [Requested mappings overview](https://docs.informatica.com/data-integration/powercenter/10-5/designer-guide/mappings/mappings-overview.html) · [Requested transformation guide](https://docs.informatica.com/data-integration/powercenter/10-5/transformation-guide/preface.html)
+
+--- User ---
+
+Let's inspect the actual XML now. Walk me through the mappings, transformations, and dependencies between targets. What conversion challenges do you see? Don't write code yet.
+
+
+--- Assistant ---
+
+I’ll trace the connectors backward from each target, then check whether the session settings change what the mapping alone appears to do.
+
+--- Assistant ---
+
+The XML contains **three mappings and sixteen targets**. The most important dependency finding is that **both mart mappings read staging tables**. The workflow runs core before enriched, but the enriched mapping has no source instance for any core mart. Making `ORDER_FINANCIALS` read core `ORDERS`, for example, would introduce a dependency absent from the export. [Workflow links](./FLOWLINE_DEMO_JAFFLESHOP.xml:4622) · [Enriched mapping instances](./FLOWLINE_DEMO_JAFFLESHOP.xml:2388)
+
+I traced each target backward through its `CONNECTOR` elements and resolved source instances to their definitions. The dependencies below describe which input rows can reach a target. An input can affect a target by removing or multiplying rows even when none of its columns appear in the final output.
+
+## 1. Staging — six targets from raw tables
+
+`m_FL_JS_STAGING_FULL` contains 24 transformation definitions. Its targets span a useful range from a two-column projection to a branched pipeline. [Staging mapping](./FLOWLINE_DEMO_JAFFLESHOP.xml:90)
+
+| Target | Raw inputs | What the XML does |
+|---|---|---|
+| `STG_CUSTOMERS` | `RAW_CUSTOMERS` | Passes `ID` and `NAME` through a Source Qualifier. The target connectors rename them `CUSTOMER_ID` and `CUSTOMER_NAME`. There is no Expression transformation on this path. [Connectors](./FLOWLINE_DEMO_JAFFLESHOP.xml:597) |
+| `STG_ORDER_ITEMS` | `RAW_ITEMS` | Maps `ID` to `ORDER_ITEM_ID` and `SKU` to `PRODUCT_ID`, carrying the order identifier with them. [Item expression](./FLOWLINE_DEMO_JAFFLESHOP.xml:453) |
+| `STG_ORDERS` | `RAW_ORDERS` | Renames identifiers, formats and reparses the order date with `DD-MM-YY`, emits monetary values both in cents and divided by 100, then sorts. [Order expressions](./FLOWLINE_DEMO_JAFFLESHOP.xml:106) · [Order sorter](./FLOWLINE_DEMO_JAFFLESHOP.xml:513) |
+| `STG_PRODUCTS` | `RAW_PRODUCTS` | Emits prices in two units. It trims and uppercases product type before setting flags for `JAFFLE` and `BEVERAGE`. [Product expressions](./FLOWLINE_DEMO_JAFFLESHOP.xml:197) |
+| `STG_SUPPLIES` | `RAW_SUPPLIES`, `RAW_PRODUCTS` | Performs a normal join on SKU, converts supply costs, and maps perishable values `'Y'` or `'1'` to `1`. The product input matters even if only supply fields are projected. A supply with no matching product drops out, and two matching product rows can duplicate it. [Join and expressions](./FLOWLINE_DEMO_JAFFLESHOP.xml:479) |
+| `STG_LOCATIONS` | `RAW_STORES` | Derives region from tax rate using thresholds `0.15` and `0.09`. A Router sends the three named regions through separate sorters and renaming expressions. A Union recombines them before a final sort. The default Router group has no outgoing connector. [Region expression](./FLOWLINE_DEMO_JAFFLESHOP.xml:231) · [Router](./FLOWLINE_DEMO_JAFFLESHOP.xml:274) · [Union definition](./FLOWLINE_DEMO_JAFFLESHOP.xml:368) |
+
+## 2. Core marts — five targets from staging
+
+`m_FL_JS_MARTS_CORE` contains 29 transformation definitions. Several instances read the same staging relation for separate calculations. For example, `STG_ORDERS`, `STG_ORDERS1`, and `STG_ORDERS2` all resolve to the `STG_ORDERS` source definition. Their separate instance identities matter while following connectors. [Core mapping](./FLOWLINE_DEMO_JAFFLESHOP.xml:3107)
+
+| Target | Staging inputs | What the XML does |
+|---|---|---|
+| `PRODUCTS` | `STG_PRODUCTS` | Projects staged product fields through a Source Qualifier. |
+| `SUPPLIES` | `STG_SUPPLIES` | Projects staged supply fields through a Source Qualifier. |
+| `ORDER_ITEMS` | `STG_ORDER_ITEMS`, `STG_ORDERS`, `STG_PRODUCTS`, `STG_SUPPLIES` | Joins items with orders and products, groups supply cost and perishability by product, then joins those results into the item stream. The final expression substitutes zero for missing supply metrics. |
+| `ORDERS` | `STG_ORDERS`, `STG_ORDER_ITEMS`, `STG_PRODUCTS`, `STG_SUPPLIES` | Builds a separate item stream, aggregates item counts, prices, costs, and flags by order, and joins the aggregate to staged orders. A sorter and local variables then calculate `CUSTOMER_ORDER_NUMBER`. |
+| `CUSTOMERS` | `STG_CUSTOMERS`, `STG_ORDERS` | Aggregates staged orders by customer, including order count, first and last order dates, and monetary totals. It joins those metrics to customer records. |
+
+A subtle point is that `ORDERS` does its own item aggregation, and `CUSTOMERS` reads staged orders directly. Neither branch reads the sibling mart that happens to represent the same business entity. [Item calculations](./FLOWLINE_DEMO_JAFFLESHOP.xml:3287) · [Order aggregation](./FLOWLINE_DEMO_JAFFLESHOP.xml:3456) · [Customer aggregation](./FLOWLINE_DEMO_JAFFLESHOP.xml:3631)
+
+## 3. Enriched marts — five targets sharing intermediate rows
+
+`m_FL_JS_MARTS_ENRICHED` contains 45 transformation definitions. All five targets have paths back to the same six staging sources: customers, locations, orders, order items, products, and supplies. The clearest way to read this mapping is to follow the two places where a stream branches.
+
+| Target | Branch feeding it |
+|---|---|
+| `ORDER_ITEM_ENRICHED` | The shared item stream joins items with orders, products, customers, locations, and aggregated supplies. An expression calculates item revenue, cost, gross profit, margin, and estimated tax. [Item calculations](./FLOWLINE_DEMO_JAFFLESHOP.xml:1475) |
+| `PRODUCT_DAILY_PERFORMANCE` | A branch of that item stream groups by **product ID, product name, product type, and order day**. Grouping by ID and day alone could merge rows the XML keeps separate. [Product aggregation](./FLOWLINE_DEMO_JAFFLESHOP.xml:2150) |
+| `ORDER_FINANCIALS` | Another branch aggregates items by order, joins staged orders again, calculates financial measures and an order sequence, then routes orders into `HIGH` (`ORDER_TOTAL >= 50`) or `STANDARD` (`ORDER_TOTAL < 50`). A Union recombines the connected bands. The target instance is `ORDER_FINANCIALS1`; its target definition is `ORDER_FINANCIALS`. [Band router](./FLOWLINE_DEMO_JAFFLESHOP.xml:1731) · [Target binding](./FLOWLINE_DEMO_JAFFLESHOP.xml:2391) |
+| `STORE_DAILY_KPIS` | The banded order stream also feeds a sorted first-customer marker. The branch groups by location and day, sums that marker, calculates store metrics, joins location information, and filters on `NOT ISNULL(LOCATION_ID)`. [Store aggregation](./FLOWLINE_DEMO_JAFFLESHOP.xml:2000) · [Marker expression](./FLOWLINE_DEMO_JAFFLESHOP.xml:2112) · [Filter](./FLOWLINE_DEMO_JAFFLESHOP.xml:2369) |
+| `CUSTOMER_360` | A further branch aggregates the banded orders by customer, joins staged customers again, and calculates recency, frequency, monetary scores, and a segment. Recency uses `$$RUN_DATE`, whose declared default is **December 31, 2025**. [Customer aggregation](./FLOWLINE_DEMO_JAFFLESHOP.xml:2185) · [Recency calculation](./FLOWLINE_DEMO_JAFFLESHOP.xml:2285) · [Parameter default](./FLOWLINE_DEMO_JAFFLESHOP.xml:3104) |
+
+The order-band Router illustrates why branch placement matters. It has no connected default output. A row for which neither predicate succeeds has no onward path to `ORDER_FINANCIALS`, the store aggregation, or the customer aggregation. A shortcut such as “high if at least 50, otherwise standard” would send that row downstream. This matters when testing null order totals. [Target connectors from the Union](./FLOWLINE_DEMO_JAFFLESHOP.xml:2498)
+
+## Conversion challenges that affect correctness
+
+1. **Stateful expressions may behave differently from their names.** Both order-sequence paths sort by customer, order day, and order ID. The expression then assigns the current customer to `v_PREV_CUSTOMER_ID` before comparing it with `CUSTOMER_ID`. The store marker similarly assigns current location, day, and customer before testing those variables. Under Informatica’s documented variable-port evaluation order, these comparisons appear to see current-row values. Translating them directly to a per-customer `row_number()` or a distinct-customer count could silently change the result. A customer transition and a repeated customer on the same store/day are the decisive test cases. The actual PowerCenter outputs remain unverified. [Order sequence](./FLOWLINE_DEMO_JAFFLESHOP.xml:3576) · [Store marker](./FLOWLINE_DEMO_JAFFLESHOP.xml:2112) · [Informatica evaluation-order example](https://knowledge.informatica.com/s/article/16322?language=en_US)
+2. **Join direction and aggregation order change counts and money.** Core and enriched use `Master Outer Join` in several places. The preserved side must be identified from the port roles. Supply costs are aggregated by product *before* joining to items. Joining individual supply rows first could multiply item revenue while still producing plausible totals. [Supply aggregation and join](./FLOWLINE_DEMO_JAFFLESHOP.xml:3287)
+3. **Value conversion needs the original types and parameters.** The export distinguishes cents, doubles, and fixed-scale decimals. Its order-day expression passes through a two-digit year, and customer recency uses a parameter with a fixed default. Integer division, a convenient date cast, or the database’s current date could each produce different values. [Order expressions and types](./FLOWLINE_DEMO_JAFFLESHOP.xml:106) · [Run-date declaration](./FLOWLINE_DEMO_JAFFLESHOP.xml:3104)
+4. **Load behavior is recorded in two places.** All sixteen target instances declare `TRUNCATE TABLE` in target **Pre SQL**, even though the session writers say `Truncate target table option = NO`. Reading the writer flag alone would give a misleading account of repeated loads. The workflow also invokes an external reporting-view SQL script after enriched finishes. Its contents are absent from this checkout, so the resulting views cannot be traced from the supplied files. [Staging Pre SQL](./FLOWLINE_DEMO_JAFFLESHOP.xml:535) · [Enriched Pre SQL](./FLOWLINE_DEMO_JAFFLESHOP.xml:2389) · [Core Pre SQL](./FLOWLINE_DEMO_JAFFLESHOP.xml:3691) · [Writer settings](./FLOWLINE_DEMO_JAFFLESHOP.xml:4466) · [Reporting command](./FLOWLINE_DEMO_JAFFLESHOP.xml:4061)
+
+For the next review, **`STG_CUSTOMERS` and `STG_SUPPLIES` make a useful pair**. The first isolates connector-based renaming. The second exposes a deeper failure mode: a converter can produce all the right columns and still return the wrong number of rows. This checkpoint was a read-only XML inspection. No implementation was written and no mapping was executed.
+
+--- User ---
+
+Let's get Jaffle Shop running locally with DuckDB. Compare its models with the XML and check whether they actually represent the same business logic.
+
+
+--- Assistant ---
+
+I’ll run the assignment’s linked DuckDB project, inspect its built models and seed data, and compare the closest matches with the XML field by field.
+
+--- Assistant ---
+
+Jaffle Shop is running locally with DuckDB. I built the assignment’s linked project at commit `20cc904370818ceab08cf19f8fd196e9e81def88` using its lockfile. **All 20 data tests passed.** dbt loaded 3 seeds, built 3 staging views and 2 mart tables, and reported no warnings or errors. The resulting database contains 100 customers, 99 orders, and 113 raw payments. [Local DuckDB database](./.local/jaffle_shop_duckdb/jaffle_shop.duckdb) · [dbt run results](./.local/jaffle_shop_duckdb/target/run_results.json)
+
+**The DuckDB project and the XML implement different business logic.** Four model names overlap, and none of the four has the same complete output contract. The clearest difference is what counts as money: the DuckDB marts measure **payments received**, while the XML marts use **order totals, tax, product prices, and supply costs**. Those quantities can agree on individual orders without being interchangeable.
+
+| DuckDB model | Comparison with the XML |
+|---|---|
+| `stg_customers` | Both map `id` to `customer_id`. DuckDB preserves `first_name` and `last_name` separately. The XML reads a single `NAME` field and connects it to `CUSTOMER_NAME`. The reference seeds supply no authoritative rule for constructing that field. [dbt model](https://github.com/dbt-labs/jaffle_shop_duckdb/blob/20cc904370818ceab08cf19f8fd196e9e81def88/models/staging/stg_customers.sql) · [XML connectors](./FLOWLINE_DEMO_JAFFLESHOP.xml:597) |
+| `stg_orders` | DuckDB projects order ID, customer ID, order date, and status. The XML also reads store ID, converts a timestamp through a two-digit-year date mask, and emits subtotal, tax, and order total in both cents and major currency units. The DuckDB order seed lacks those financial inputs. [dbt model](https://github.com/dbt-labs/jaffle_shop_duckdb/blob/20cc904370818ceab08cf19f8fd196e9e81def88/models/staging/stg_orders.sql) · [XML expressions](./FLOWLINE_DEMO_JAFFLESHOP.xml:106) |
+| `stg_payments` | DuckDB converts payment amounts from cents and retains the payment method. The XML has no payment source or staging target. It also divides amounts by 100, but applies that operation to different measures. [dbt model](https://github.com/dbt-labs/jaffle_shop_duckdb/blob/20cc904370818ceab08cf19f8fd196e9e81def88/models/staging/stg_payments.sql) · [XML raw sources](./FLOWLINE_DEMO_JAFFLESHOP.xml:6) |
+| `orders` | DuckDB groups payments by order, breaks the amount out by payment method, and joins the totals to orders. The XML aggregates item counts, product prices, supply costs, and food/drink flags, then calculates a customer order sequence. The two models answer different questions even at the same order grain. [dbt model](https://github.com/dbt-labs/jaffle_shop_duckdb/blob/20cc904370818ceab08cf19f8fd196e9e81def88/models/orders.sql) · [XML order aggregation](./FLOWLINE_DEMO_JAFFLESHOP.xml:3456) |
+| `customers` | There is genuine overlap here. Both group orders by customer and compute order count, first order date, and last order date. DuckDB calculates lifetime value from payments. The XML sums staged order totals, reports pretax spend and tax separately, and classifies customers as `new` or `returning`. They also handle missing order aggregates differently. [dbt model](https://github.com/dbt-labs/jaffle_shop_duckdb/blob/20cc904370818ceab08cf19f8fd196e9e81def88/models/customers.sql) · [XML customer aggregation and expressions](./FLOWLINE_DEMO_JAFFLESHOP.xml:3631) |
+
+**The missing-order difference is visible in the running database.** I queried `customers` and found **38 customers** with null `number_of_orders` and null `customer_lifetime_value`. Customer `4` is one example. The XML’s customer expression explicitly maps a missing lifetime order count and spend to **zero** and classifies that case as `new`. The DuckDB values are observed results. The XML behavior is read from the expression and has not been executed in PowerCenter. [XML customer metrics](./FLOWLINE_DEMO_JAFFLESHOP.xml:3674)
+
+**For converter validation**, the DuckDB project gives us a verified local dbt environment and a narrow independent check for customer order count and first/last order dates, provided we align the order inputs and distinguish customers with no orders. Its five models supply no expected results for the other twelve XML targets, including the product, supply, location, and enriched paths. Those paths need XML-shaped inputs and independently established expected rows. Passing the reference project’s tests verifies the reference build only.
+
+To rerun from the exercise repository root:
+
+```sh
+cd .local/jaffle_shop_duckdb
+DBT_SEND_ANONYMOUS_USAGE_STATS=false .venv/bin/dbt build --profiles-dir .
+```
+
+The reference checkout, virtual environment, and database are under `.local/jaffle_shop_duckdb`. No converter code was written.
+
+--- User ---
+
+Let's treat the XML as the source of truth and use Jaffle Shop only where the semantics overlap. For the remaining cases, we'll need independent test fixtures.
+
+I'm leaning towards a deterministic converter in Python. Would SQLGlot help with expression translation and SQL generation here? What's the simplest architecture that can handle all the transformation types we identified?
+
+Let's agree on the design before writing code.
+
+
+--- Assistant ---
+
+I’ll check the expression forms in the XML and SQLGlot’s documented capabilities, then propose a design with explicit boundaries for rules we can translate and rules that still need evidence.
+
+--- Assistant ---
+
+I’d use **deterministic Python with SQLGlot for expression construction and DuckDB SQL rendering**. The converter should own the PowerCenter semantics: which port supplies a value, which join input survives, how a Router handles a row, and whether a variable refers to the current or previous row. SQLGlot earns its dependency by handling SQL syntax, quoting, precedence, and dialect rendering once those decisions are made. Its documented dialects include DuckDB, and I found no documented PowerCenter expression dialect. [SQLGlot documentation](https://github.com/tobymao/sqlglot)
+
+### Proposed conversion contract
+
+Given an XML export and a selected target, produce **one dbt SQL model for the rows the mapping delivers to that target on one run**. Use DuckDB as the initial execution dialect. Consider all sixteen targets, and report a target as unsupported when a required operation cannot be translated faithfully. Treat target pre-SQL, writer behavior, and the final reporting command as documented workflow effects outside this row-level contract. This boundary matters because all sixteen target instances declare a truncate before loading. [Example target pre-SQL](./FLOWLINE_DEMO_JAFFLESHOP.xml:535)
+
+### Three parts are enough
+
+1. **Read and resolve the XML.** Use Python’s `ElementTree` to index definitions and mapping-local instances. Preserve port order, type, precision, scale, group, and connector endpoints. Walk backward from the selected target, then process its upstream instances in dependency order. A bad connector should identify the mapping, instance, and field. A source instance that unambiguously reads another exported target becomes a dbt `ref()`; an external relation becomes a `source()` with an explicit binding. Workflow order alone never creates a model dependency. [Sample field connectors](./FLOWLINE_DEMO_JAFFLESHOP.xml:597) · [dbt references](https://docs.getdbt.com/reference/dbt-jinja-functions/ref)
+2. **Translate a bounded expression language.** Use a small tokenizer and precedence parser for port references, literals, parameters, calls, comparisons, arithmetic, and Boolean operators. It can construct SQLGlot expression nodes directly, avoiding a second expression tree. Resolve each identifier against the transformation’s ports and translate functions through explicit rules. I counted **13 distinct function names in XML `EXPRESSION` attributes**, including `IIF`, `ISNULL`, aggregates, and date functions. That count excludes other attributes such as output defaults. Unknown calls, unsupported argument forms, and unconsumed input should produce an error. For example, `TRUNC` needs the input type, and `TO_DATE(TO_CHAR(..., 'DD-MM-YY'), 'DD-MM-YY')` needs evidence before simplifying it to a date cast. [Order expressions and port types](./FLOWLINE_DEMO_JAFFLESHOP.xml:106)
+3. **Build one query per target.** Use ordinary functions for transformation handlers. Each receives its connected inputs and produces a query with named output ports and, where relevant, ordering information. Emit readable CTEs with stable names and finish with an explicit projection in target-column order. Keep dbt’s `ref()` and `source()` at the relation boundary so SQLGlot operates on SQL expressions. Shared branches may appear in multiple model files. That duplication buys independently readable outputs and avoids inventing intermediate dbt models for this exercise.
+
+### How the eight transformation types fit
+
+| XML type | Proposed behavior |
+|---|---|
+| Source Qualifier | Read the bound relation and project connected ports. Check query overrides, filters, and distinct settings before treating it as a plain scan. |
+| Expression | Resolve inputs, evaluate same-row local variables in declared order, and project outputs. Flag cross-row state whenever its initialization or evaluation has no verified translation. |
+| Filter | Apply the translated predicate to the input rows. Include a null-predicate case in the fixture. |
+| Joiner | Build the predicate from connected ports and identify master/detail roles before choosing the SQL join. The sample needs normal and master outer joins. Test unmatched rows on both sides and duplicate keys. |
+| Aggregator | Group on the declared group ports and translate each aggregate expression. Preserve distinctions such as `COUNT(*)` versus `COUNT(port)` and aggregation before a join. |
+| Sorter | Carry sort keys and direction to any downstream operation whose **values** depend on order. An `ORDER BY` buried in a CTE cannot guarantee the input order for a later window calculation. All sample Sorters declare `Distinct=NO`. |
+| Router | Produce a relation for each connected output group. Resolve output ports through `REF_FIELD`. A row can reach multiple matching groups. A connected default receives rows for which no predicate is true, including cases involving nulls. |
+| Custom Transformation | Recognize the sample’s Union template specifically. Align each branch using its `FIELDDEPENDENCY` entries, then emit `UNION ALL`. Other custom templates need their own semantics and should produce a diagnostic. |
+
+The Router and Union are good examples of why this can stay small: the XML explicitly maps a Router output such as `LOCATION_ID1` back to `LOCATION_ID`, and the Union explicitly maps its branch fields to output fields. We can follow those declarations without guessing from numeric suffixes or column positions. [Router port definitions](./FLOWLINE_DEMO_JAFFLESHOP.xml:274) · [Union field dependencies](./FLOWLINE_DEMO_JAFFLESHOP.xml:411)
+
+**The hard boundary is stateful Expression ports.** The order-sequence expression assigns the current customer ID to a variable before comparing that variable to the current customer. The store’s first-customer marker has a similar pattern. Recognizing the Expression type gives us no basis to substitute `row_number()` or `count(distinct ...)`. If the stateful value feeds a requested target, the converter should identify the exact port and withhold that model until we can establish the rule. This lets the architecture cover all eight types while keeping the four-hour correctness claim honest. [Order sequence](./FLOWLINE_DEMO_JAFFLESHOP.xml:3576) · [Store marker](./FLOWLINE_DEMO_JAFFLESHOP.xml:2112)
+
+### What would establish correctness
+
+Use independent, hand-worked fixtures and compare executed DuckDB output as a **multiset of rows**, including nulls and duplicate counts. I’d start with three cases: a renamed connector, a join with a missing key and two matching keys, and a Router feeding a Union with overlapping predicates and a null. Together they catch a converter that emits the right columns while losing, adding, or misrouting rows. Then add focused fixtures for aggregate grain, numeric and date rules, and unsupported state. Use the running Jaffle Shop project only for the established overlap in customer order counts and first/last order dates on aligned inputs.
+
+My recommendation for agreement is **one model per target, DuckDB first, SQLGlot as the sole third-party converter dependency, and target-specific refusal for unresolved semantics**. The alternative of hand-rendering SQL would save one dependency but move quoting and precedence into our own code. A full PowerCenter parser, plugin framework, or workflow executor would consume the time needed to validate results. No implementation or dependency changes were made at this checkpoint.
+
+--- User ---
+
+Agreed on Python, ElementTree and SQLGlot. Before we start, review my test-1 project, including its architecture, coding conventions and available agent skills. I'd like to maintain the same engineering standards here.
+
+Use a typed, object-oriented design with clear responsibilities, SOLID principles and appropriate design patterns. Strategy and a handler registry seem like a good fit for transformation compilation. Avoid abstractions that don't solve an actual problem.
+
+Start with XML parsing and dependency resolution. Add tests and verify all 16 targets. Use strict SQLGlot error handling and keep stateful expressions open for now.
+
+
+--- Assistant ---
+
+I’ll review `test-1` and its agent guidance first, then implement the XML reader and dependency resolver. I’ll use the code-review-and-quality skill to check the changes against the sixteen targets.
+
+--- Assistant ---
+
+`test-1` separates domain logic from I/O and uses uv, pytest, Ruff, mypy, and manual verification. I’ll carry those conventions into this CLI. For this checkpoint, I’ll distinguish verified connector paths from cross-mapping links inferred by matching definition names within the export folder.
+
+--- Assistant ---
+
+Implemented XML parsing and dependency resolution. The inspector validated **1,066 field connectors** and produced a dependency plan for **all 16 targets**: six staging, five core, and five enriched. The tests check each target’s source definitions against independently specified expectations and verify that every upstream instance appears before its consumer. [Inspection tests](./tests/test_inspection.py)
+
+I reviewed `test-1`’s architecture, agent instructions, skill inventory, and Python tooling. I carried over its separation of responsibilities, uv lockfile, pytest, Ruff, mypy, and manual verification. Here, `ExportReader` owns XML interpretation, typed domain objects preserve mapping metadata, and `DependencyResolver` owns graph traversal and cycle detection. The transformation Strategy registry belongs at the compilation checkpoint, when it has handlers to dispatch. [Reader](./powercenter/reader.py) · [Domain model](./powercenter/model.py) · [Resolver](./powercenter/dependencies.py)
+
+Three boundaries matter for review:
+
+- **Cross-mapping dependencies are logical inferences.** Within a mapping, lineage follows explicit field connectors. Across mappings, the resolver matches a source definition to a unique same-name target in the folder. That yields 42 direct target links in this export. Physical database and session bindings remain unverified.
+- **SQLGlot uses immediate-error parsing** for Oracle Source Qualifier SQL overrides. Even a syntactically valid override is rejected with a lineage diagnostic, since it can read tables absent from the connectors. The supplied sample has empty overrides, so independent fixtures exercise this behavior.
+- **Stateful expressions remain open.** The reader preserves variable-port declaration order and expression text. This checkpoint verifies graph structure only. It makes no claim about generated SQL or row-level equivalence.
+
+**Verification:** 18 tests passed. Strict mypy, Ruff lint and formatting, and `git diff --check` passed. I also ran the CLI against the original XML. [Run instructions and limitations](./README.md)
+
+```sh
+uv sync --locked
+uv run python -m powercenter FLOWLINE_DEMO_JAFFLESHOP.xml
+```
+
+--- User ---
+
+Good. Let's keep the same engineering standards for the expression compiler.
+
+Implement the tokenizer and parser using SQLGlot AST nodes. Start with the actual functions and operators found in the XML. Pay attention to operator precedence, nested expressions, port types and NULL semantics.
+
+Add focused tests, including malformed expressions. Investigate how we can handle stateful variable ports without changing their original semantics.
+
+Keep the parser and translation rules separate.
+
+
+--- Assistant ---
+
+I’ll inventory the expressions and variable ports first, then build separate parsing and translation stages. I’ll use the code-review-and-quality skill and check translated expressions by executing focused cases in DuckDB.
+
+--- Assistant ---
+
+The sample contains two copies of a self-referencing order-sequence port. The compiler now detects those reads and reports the affected output. The store’s first-customer marker is different: its `v_PREV_*` variables are assigned before the comparison, so I’ll test the declared evaluation order with repeated customers and nulls.
+
+--- Assistant ---
+
+Implemented the tokenizer, precedence parser, and expression compiler. Parsing produces SQLGlot AST nodes. Translation separately handles type checks, NULL semantics, function rules, and strict DuckDB rendering. A third component resolves input ports and orders the local variable assignments each output needs. [Parser](./powercenter/expressions/parser.py) · [Translation rules](./powercenter/expressions/translation.py) · [Port compiler](./powercenter/expressions/compiler.py)
+
+**Verified against the export:** 380 of 384 port expressions compiled and executed in DuckDB against typed NULL inputs. The remaining four produced explicit previous-row-state diagnostics. All five Router predicates and all seventeen Joiner and Filter conditions translated. Independent value fixtures cover nested `IIF`, precedence, NULL comparisons, duplicate-sensitive aggregation, date direction, and two-digit years. Malformed input and unsupported function forms have rejection tests. **All 80 tests passed**, along with strict mypy, Ruff lint and formatting, and `git diff --check`. [Expression tests](./tests/test_expressions.py)
+
+**Stateful ports remain open.** The four diagnostics come from two copies of `v_ORDER_SEQUENCE` and their dependent `CUSTOMER_ORDER_NUMBER` outputs. Informatica documents declaration-order evaluation and zero initialization for numeric variables. Applied to this XML, customer IDs `A, A, B` in one ordered partition imply `1, 2, 3`: the current customer ID has already been assigned when the comparison runs. Translating this as a per-customer row number would change the third result. Partition boundaries, sort ties, and PowerCenter runtime output still need verification. [Informatica variable-port rules](https://docs.informatica.com/content/dam/source/GUID-8/GUID-8C8FEE2A-EB08-4723-BCF2-1F87C12A9341/31/en/PC_105_TransformationGuide_en.pdf#page=38)
+
+DuckDB execution also caught a real translation bug: `ISNULL(2) = ISNULL(2)` initially returned false because the emitted predicates lacked parentheses. The fix and regression test are in place. The remaining correctness limits include numeric coercion at port boundaries, PowerCenter row-error handling, and deployment-specific NULL comparison settings. The README records those limits and the explicit execution-year requirement for `DD-MM-YY`. [Checkpoint notes](./README.md)
+
+--- User ---
+
+Good progress. Show me the exact SQL before the ISNULL fix and the regression test.
+
+Let's move on to the transformation compiler. Use the Strategy pattern with a handler registry, keeping each transformation responsible for its own semantics.
+
+Implement all eight transformation types from the XML, including Router and Union. Pay particular attention to join direction, aggregation grain, port lineage and sort metadata.
+
+Add execution-based tests and keep investigating the remaining stateful expressions.
+
+
+--- Assistant ---
+
+I’ll reproduce the exact `ISNULL` SQL and run its regression test, then build the transformation handlers. I’ll use the code-review-and-quality skill and verify joins, aggregation, routing, and ordering with DuckDB fixtures.
+
+--- Assistant ---
+
+I reproduced the bug in DuckDB. `SELECT (2 IS NULL = 2 IS NULL)` returned `false`; `SELECT ((2 IS NULL) = (2 IS NULL))` returned `true`. Both regression cases passed. I’ll compile only the ports each target needs, while retaining operations that change row counts even when their columns are unused.
+
+--- Assistant ---
+
+The first full fixture run confirmed two surprising XML connections. A raw price of `2000` lands in `STG_PRODUCTS.PRODUCT_PRICE` as `2000` and in `PRODUCT_PRICE_CENTS` as `20`. The product-daily target also swaps margin and perishability. I’ll pin those values in tests so a later refactor can’t silently “correct” the mapping by column name.
+
+--- Assistant ---
+
+### The `ISNULL` regression
+
+For `ISNULL(2) = ISNULL(2)`, these are the exact queries I reran in DuckDB:
+
+```sql
+-- Before the fix: false
+SELECT (2 IS NULL = 2 IS NULL);
+
+-- After the fix: true
+SELECT ((2 IS NULL) = (2 IS NULL));
+```
+
+Both operands evaluate to `false`, so their equality must be `true`. The regression test executes the generated SQL and checks both equal and unequal operands:
+
+```python
+("ISNULL(2) = ISNULL(2)", True),
+("ISNULL(2) = ISNULL(NULL)", False),
+```
+
+Both cases passed. [Regression test](./tests/test_expressions.py:35)
+
+### Transformation compiler
+
+Implemented all eight transformation strategies, including Router and the Union custom template. **Fourteen of sixteen targets executed against the independent DuckDB fixture.** A separate `dbt build` created all fourteen generated models with zero warnings or errors. `ORDERS` and `ORDER_FINANCIALS` stop with a diagnostic identifying `v_ORDER_SEQUENCE`. [Handler registry](./powercenter/transformations/handlers.py:229) · [Execution tests](./tests/test_transformations.py:26)
+
+The execution tests cover the cases most likely to produce plausible but wrong results:
+
+- **Join direction and aggregation grain.** Unmatched rows on both sides distinguish master outer from detail outer joins. Duplicate keys exercise multiplicity. A separate fixture confirms that removing a grouping column from the target projection still preserves the two groups.
+- **Router and Union.** An input matching two predicates reaches both branches. A null input reaches the connected default branch. Union aligns fields through XML `FIELDDEPENDENCY` entries and preserves duplicate rows.
+- **Port lineage and sorting.** A raw product price of `2000` lands in `PRODUCT_PRICE` as `2000` and in `PRODUCT_PRICE_CENTS` as `20`, exactly as the target connectors specify. Sort tests cover renamed keys, mixed directions, case-insensitive comparison, and null placement. [XML price connectors](./FLOWLINE_DEMO_JAFFLESHOP.xml:620)
+
+### Remaining stateful behavior
+
+The XML narrows the uncertainty: both sequence expressions share a single configured partition with their upstream sorter. Both sort case-insensitively by customer, order day, and order ID. Core places nulls low, while enriched places them high. I reproduced a tie with distinct order IDs `o1` and `O1` for the same customer and day. Assigning a sequence to those individual rows still requires evidence of PowerCenter’s tie behavior. The compiler therefore allows downstream targets that do not consume the sequence and blocks the two that do. [Core session](./FLOWLINE_DEMO_JAFFLESHOP.xml:4128) · [Enriched session](./FLOWLINE_DEMO_JAFFLESHOP.xml:4353)
+
+**Verification:** 90 tests passed. Strict mypy, Ruff lint and formatting, and `git diff --check` passed. The fixture establishes DuckDB results for the tested cases. PowerCenter runtime equivalence, Oracle target-write coercion, and row rejection remain unverified. [Run instructions and limitations](./README.md)
+
+--- User ---
+
+Before moving on, I'd like to resolve the two remaining targets.
+
+Does PowerCenter actually guarantee ordering for equal sort keys? If not, could we implement the documented variable-port semantics with window functions and explicitly document the tie-order limitation?
+
+Also, double-check the PRODUCT_PRICE and PRODUCT_PRICE_CENTS connectors. If the names contradict the original logic, preserve the XML behavior and document it.
+
+
+--- Assistant ---
+
+I’ll check Informatica’s ordering guarantees and retrace both price fields from source to target. If the sequence can be expressed faithfully within a documented tie limitation, I’ll implement it and test both remaining targets alongside the existing fourteen.
+
+--- Assistant ---
+
+I found PowerCenter documentation for sort keys and repeatable output, but no guarantee of arrival order among equal keys for this single-partition Sorter. I’ll use the XML keys for the window and test tied rows by their set of sequence values. I also confirmed the price swap occurs at the staging target connectors, after the expressions calculate both values.
+
+--- Assistant ---
+
+**PowerCenter does not guarantee a repeatable order from these sort keys alone.** Its 10.5 guide says a non-distinct Sorter’s repeatability depends on input order. Both sequence Sorters in the XML are non-distinct and case-insensitive, so `o1` and `O1` can tie for the same customer and day. I found no documented rule establishing which tied row must come first. [PowerCenter Advanced Workflow Guide, “Working with Repeatable Data,” p. 178](https://docs.informatica.com/content/dam/source/GUID-C/GUID-C8BED160-70C5-4C88-BDF6-800DF653A287/37/en/PC_105_AdvancedWorkflowGuide_en.pdf#page=178)
+
+**`ORDERS` and `ORDER_FINANCIALS` now compile and run.** The compiler recognizes the XML recurrence `IIF(condition, self + 1, 1)`. It assigns an ordinal using the full XML sort order, evaluates earlier variable ports first, and uses a second window to count from the latest reset. For customer IDs `A, A, B`, the result is `1, 2, 3`. A null customer reaching the expression resets the counter to `1`. Within each model, downstream Router branches share the same ordinal. Across executions or engines, tied rows can exchange sequence numbers. That limitation is documented and tested. [Implementation notes](./README.md:78)
+
+**The price connectors are crossed, and the converter preserves them.** I traced `RAW_PRODUCTS.PRICE` through the Source Qualifier and both expression outputs. [Source connection](./FLOWLINE_DEMO_JAFFLESHOP.xml:653) · [Expressions](./FLOWLINE_DEMO_JAFFLESHOP.xml:201) · [Target connectors](./FLOWLINE_DEMO_JAFFLESHOP.xml:620)
+
+| Expression output | Connected staging column | Verified value for raw `PRICE = 1234` |
+|---|---|---:|
+| `PRODUCT_PRICE = PRICE / 100` | `PRODUCT_PRICE_CENTS` | 12.34 |
+| `PRODUCT_PRICE_CENTS = PRICE` | `PRODUCT_PRICE` | 1234 |
+
+These are values delivered to the target. The XML declares scale zero for `PRODUCT_PRICE_CENTS`, so the value persisted by the Oracle writer remains unverified. [Target declaration](./FLOWLINE_DEMO_JAFFLESHOP.xml:56)
+
+**Verification:** all 16 generated models built in dbt/DuckDB with zero warnings or errors. All 94 tests passed, including customer changes, null resets, tied orders routed to different branches, and the fractional price example. Strict mypy, Ruff, and `git diff --check` passed. No PowerCenter runtime comparison was available.
+
+--- User ---
+
+Good. Let's focus on correctness now.
+
+
+
+Run end-to-end result comparisons for all 16 models against independently defined expected rows, including NULLs and duplicates.
+
+
+
+Also add mutation tests: rename instances and ports, change expressions, join conditions, grouping keys and the stateful recurrence. I want to verify that the conversion logic is genuinely derived from the XML.
+
+
+
+Report any semantic differences rather than adjusting the expected results to match the generated SQL.
+
+1:32 PM
+
+Worked for 4m 9s
+
+**15 of 16 models matched their independently defined expected rows in every column.** I ran the XML-to-SQL conversion end to end in DuckDB and compared unordered row multisets, preserving SQL `NULL` and duplicate multiplicity. The fixture includes a NULL product description and an exact duplicate order item that contributes twice to downstream aggregates. [Regression tests](./tests/test_xml_result_contract.py)
+
+
+
+The one difference was in `PRODUCT_DAILY_PERFORMANCE`. With revenue of `6000`, gross profit of `5988`, and a perishable supply, the independent expectation was:
+
+| Target column           | Expected | Generated SQL returned |
+| ----------------------- | -------- | ---------------------- |
+| `MARGIN_PCT`            | `0.998`  | `1`                    |
+| `PERISHABLE_SALES_FLAG` | `1`      | `0.998`                |
+
+**The generated SQL follows the XML.** The export explicitly connects the perishable flag to the margin column and the calculated margin to the flag column. I left the expected rows unchanged so this discrepancy remains visible. [XML connectors (line 2542)](./FLOWLINE_DEMO_JAFFLESHOP.xml:2542)
+
+
+
+All six mutation tests edit the XML before reparsing and compiling it. Renaming an instance or port preserved results. Changing the price expression, join condition, or stateful recurrence produced the independently predicted values; the mutated recurrence yielded `1, 1, 2`. Adding an item-level grouping key split the three units into groups of `2` and `1` as expected. Its full-row comparison failed only on the same margin/flag swap.
+
+
+
+**Full suite: 99 passed, 2 failed.** Both failures expose that single XML wiring discrepancy. These results cover the generated DuckDB row stream before target-write coercion; no native PowerCenter execution was used as an oracle.
+
+1:37 PM
+
+Let's verify the crossed connectors directly in the XML. If confirmed, preserve the original mapping semantics.
+
+
+
+Separate the conversion contract from the intended business logic. The conversion tests should assert the XML-defined behavior, while the business discrepancy should remain visible as a documented strict xfail test.
+
+
+
+Don't change the converter just to fix the source mapping. Rerun the full suite afterwards.
+
+1:42 PM
+
+Worked for 44s
+
+Confirmed directly in the XML: `PERISHABLE_SALES_FLAG` feeds the target’s `MARGIN_PCT`, and `MARGIN_PCT` feeds `PERISHABLE_SALES_FLAG`. The converter preserves both connections. [Source XML (line 2542)](./FLOWLINE_DEMO_JAFFLESHOP.xml:2542)
+
+
+
+Only the tests changed. All 16 model comparisons and all six XML mutation cases pass against the mapping as written. A separate **strict xfail** records the business expectation of margin `0.998` and flag `1`. If that expectation starts passing, pytest will flag it for review. [Regression tests](./tests/test_xml_result_contract.py)
+
+
+
+**Full suite: 101 passed, 1 expected failure.**
+
+1:43 PM
+
+Good. Now let's review the entire codebase using the engineering standards and relevant skills from test-1.
+
+
+
+Focus on SOLID, class responsibilities, Strategy and Registry, coupling, duplication, typing and test quality. Also look for semantic bugs, hidden hardcoding and unnecessary abstractions.
+
+
+
+Show me the findings with severity, code references and evidence. Don't change anything yet.
+
+1:47 PM
+
+You stopped after 1m 21s
+
+I’ll review `flowline-pwc-demo` using the `code-review`, `code-review-and-quality`, and `best-practices` skills from `test-1`. I’ll trace the public entry points through the compiler, inspect the tests, and check suspected semantic issues with in-memory probes.
+
+Read files, ran commands
+
+Work locallyLocal
+
+
+
+Approve for me
+
+GPT-6.2 AstraMediumNoneMinimalLightMediumHighExtra HighMaxUltraPersistent
+
+
+--- Assistant ---
+
+I’ll use the `code-review`, `code-review-and-quality`, and `best-practices` skills referenced by `test-1`. I’ll check the current checkout against the pasted test results and reproduce suspected defects in memory, without editing project files.
+
+--- Assistant ---
+
+**Review verdict: request changes before treating the converter as reliable beyond the supplied mapping.** The current checkout reproduces **101 passed and 1 expected failure**. The principal risks are silent changes to row values and source selection. The Strategy registry itself is a good fit.
+
+### Findings
+
+| Severity | Finding and evidence |
+|---|---|
+| **High** | **Input-port defaults are silently ignored.** In an in-memory copy of `EXP_PRODUCTS`, I set the `PRICE` input default to `100` and supplied a null raw price. The generated query returned `(NULL, NULL)` for `(PRODUCT_PRICE, PRODUCT_PRICE_CENTS)`. Applying the input default and following the XML connectors gives `(100, 1)`. The connector binder handles casts and aliases but never reads `DEFAULTVALUE`. Informatica documents that a user-defined input default replaces a null input. Implement supported defaults or reject them explicitly. [Connector binding](./powercenter/transformations/compiler.py:82) · [Informatica port-default rules](https://docs.informatica.com/content/dam/source/GUID-8/GUID-8C8FEE2A-EB08-4723-BCF2-1F87C12A9341/30/en/PC_105_TransformationGuide_en.pdf#page=38) |
+| **High** | **A name match can redirect a model to the wrong relation.** I changed the owner of the core `STG_PRODUCTS` source definition to `ARCHIVE`. The resolver still inferred the staging target as its producer, and dbt output still contained `ref("STG_PRODUCTS")`. An archive table and a generated staging model can have identical schemas, so a build could pass while reading different data. The README discloses name-based inference, but the emitter promotes it to a binding without checking physical identity or accepting an explicit override. [Dependency inference](./powercenter/dependencies.py:75) · [dbt binding](./powercenter/transformations/compiler.py:136) |
+| **High for externally supplied XML** | **Generated dbt models lack a boundary between literal data and Jinja.** The translator preserves XML string literals, and the final emitter serializes them into the same template that contains generated `ref()` and `source()` calls. SQL quoting protects the SQL parser; dbt evaluates Jinja earlier. Literal template delimiters in a value or quoted identifier can therefore change meaning in dbt mode. This is a static finding. The full-row suite exercises plain DuckDB SQL, so it cannot detect this difference. Add a dbt-mode literal-preservation test and escape or reject unsupported template delimiters. [Literal translation](./powercenter/expressions/translation.py:94) · [Model emission](./powercenter/transformations/compiler.py:183) · [Full-row test harness](./tests/test_xml_result_contract.py:67) |
+| **Medium** | **Aggregator validation accepts SQL that DuckDB cannot execute.** I changed the supply-cost expression to `SUM(SUPPLY_COST) + IS_PERISHABLE`, retaining `PRODUCT_ID` as the grouping key. Compilation succeeded. DuckDB then rejected the ungrouped `IS_PERISHABLE` reference. The handler checks whether *any* aggregate occurs in the expression. It needs to check column references *outside* aggregate subtrees against the grouping keys and report the offending mapping port. The existing grouping mutation tests a changed grain but misses this case. [Aggregator validation](./powercenter/transformations/handlers.py:178) · [Grouping mutation](./tests/test_xml_result_contract.py:114) |
+| **Medium** | **An unrelated target can prevent a valid target from compiling.** Removing the incoming connectors for `STG_SUPPLIES` caused resolution to fail before the CLI could select `STG_CUSTOMERS`, whose path was intact. This comes from running whole-export resolution before applying `--target`. Keep whole-export validation for inspection, and scope target compilation diagnostics to the requested target and its dependencies. [CLI selection](./powercenter/__main__.py:23) · [Resolver validation](./powercenter/dependencies.py:49) |
+| **Medium** | **The latest test module fails the project’s engineering gates.** Strict mypy reports **26 errors**, all in `test_xml_result_contract.py`. Ruff lint passes, but the formatter flags that file. The errors include untyped database helpers and an expected-row structure inferred too broadly for `Counter`. The tests execute successfully; their type contracts need to catch up with the production code. [Test helpers and expectations](./tests/test_xml_result_contract.py:27) · [Strict mypy configuration](./pyproject.toml:19) |
+
+### Architecture and test quality
+
+- **Keep the eight strategies and the registry.** They give join direction, Router predicates, Union alignment, and aggregation grain distinct owners. I found no Jaffle Shop table names, target names, or sequence-port names in the production package. The counter recognizer examines the parsed recurrence and declared type. The rename, expression, join, and recurrence mutations provide behavioral evidence for that distinction. [Handler registry](./powercenter/transformations/handlers.py:248) · [Counter recognizer](./powercenter/expressions/compiler.py:42)
+- **The main responsibility leak is stateful ordering.** `TargetCompiler` knows about Router groups, decides which transformation type enables ordered counters, checks for a directly connected Sorter, and reconstructs its sort keys. Some orchestration belongs there, but sort semantics now have two owners. The existing `Stream` and `SortKey` types are a natural place to carry whether the ordering is complete and verified. That would reduce coupling without another handler hierarchy. [Input routing](./powercenter/transformations/compiler.py:63) · [Counter ordering](./powercenter/transformations/compiler.py:98)
+- **Port metadata is the strongest candidate for a typed value object.** `Definition` is frozen, but its ports, settings, and attributes are mutable dictionaries. Reader validation, expression binding, casting, and sorting repeatedly interpret keys such as `DATATYPE`, `PORTTYPE`, `PRECISION`, and `SCALE`. A small `Port` type would give those rules one owner and make omissions such as `DEFAULTVALUE` easier to spot. I see little benefit in wrapping every XML attribute or adding a factory around the registry. [Domain model](./powercenter/model.py:17)
+- **Keep the independent row multisets and the strict business xfail.** They test different claims, and the expected failure is restricted to `AssertionError`. The next coverage gain is a reproducible dbt-mode execution test: the committed full-row harness fixes the execution year at 2025 and calls the plain-SQL API, while the dbt-specific test checks generated reference text. The earlier manual dbt build is useful evidence for that run; it does not protect subsequent changes. [Row comparisons](./tests/test_xml_result_contract.py:75) · [Strict xfail](./tests/test_xml_result_contract.py:139) · [dbt reference test](./tests/test_transformations.py:142)
+
+I would address the two reproduced silent-data errors first, then the dbt template boundary. The crossed price and margin/flag connectors are correctly preserved and should stay as they are. No project files were changed during this review.
+
+--- User ---
+
+Good review. Let's fix all six findings, starting with the silent data errors and the Jinja boundary.
+
+Add failing regression tests before each fix. I'd also like an automated dbt execution test, not just plain DuckDB SQL tests.
+
+Restore strict mypy and Ruff compliance without weakening the configuration. Keep the existing XML semantics and don't refactor the architecture yet.
+
+
+--- Assistant ---
+
+I’ll add regressions for the silent data errors and the Jinja boundary first, then address aggregation, target isolation, and the static checks. I’ll also run the generated models through dbt and verify that the existing XML contract still holds.
+
+--- Assistant ---
+
+The new tests reproduced the NULL-price error, the incorrect `ARCHIVE` binding, and all three Jinja opening delimiters leaking into model SQL. I also found that the staging target definitions omit an owner, but their instance settings name a qualified table in `TRUNCATE TABLE`. I’ll use that as explicit evidence for the logical dependency and report conflicting owners.
+
+--- Assistant ---
+
+All 16 models now build through dbt and match the independent expected rows. Strict mypy is also clean. I’ll tighten the dbt test by placing raw tables in a separate schema and checking the dependency edges in dbt’s manifest, so bare table names can’t pass by coincidence.
+
+--- Assistant ---
+
+Fixed all six review findings. **The full suite passed with 113 tests and one strict expected failure.** The automated `dbt build` executed all 16 models in DuckDB, verified their manifest dependencies, and matched every result against the independent expected rows, including NULLs and duplicate multiplicity. [End-to-end tests](./tests/test_xml_result_contract.py)
+
+| Finding | Verified behavior |
+|---|---|
+| Port defaults | A NULL input price with a default of `100` now produces `PRODUCT_PRICE = 100` and `PRODUCT_PRICE_CENTS = 1`, following the crossed XML connectors. Expression output defaults also distinguish evaluation errors from successful NULL results. |
+| Source identity | Changing the source owner to `ARCHIVE` now raises a diagnostic before the compiler can bind it to the staging model. |
+| Jinja boundary | dbt generation rejects template-opening delimiters in SQL literals, identifiers, and source names before inserting `ref()` and `source()` calls. |
+| Aggregation | `SUM(SUPPLY_COST) + IS_PERISHABLE` now identifies the ungrouped `IS_PERISHABLE` column at conversion time. |
+| Target isolation | `--target STG_CUSTOMERS` succeeds when an unrelated `STG_SUPPLIES` connector is missing. Full-export inspection still reports the broken target. |
+| Static checks | Strict mypy, Ruff lint, and Ruff formatting all pass across all 17 Python files with the existing configuration. |
+
+I reproduced the behavioral failures before applying the fixes. The independent expected rows and Strategy/Registry architecture remain intact. The strict xfail still records the business expectation contradicted by the XML’s margin/flag wiring. [Regression tests](./tests/test_transformations.py)
+
+Two limits remain relevant. The export omits the staging target owner, so the resolver uses the qualified table in the target instance’s `TRUNCATE TABLE` as evidence for logical identity. Physical connection identity remains unverified. PowerCenter’s full output-error row rejection and logging also remain outside the verified contract. [Documented assumptions and limits](./README.md)
+
+--- User ---
+
+Good. Let's address the remaining architectural findings.
+
+Introduce an immutable, typed Port value object and consolidate ordering semantics within Stream and SortKey rather than TargetCompiler.
+
+Follow the relevant skills and conventions from test-1. Keep the existing Strategy registry and preserve behavior.
+
+Run the full test suite, dbt integration tests and quality gates afterwards.
+
+
+--- Assistant ---
+
+I’ll check the test-1 conventions and use the `code-review-and-quality` skill to review the refactor. I’ll trace how the handlers use port metadata and sort order before changing either representation.
+
+--- Assistant ---
+
+The before-and-after comparison matched byte for byte for all 16 models in both SQL modes. The review also caught an edge case the sample doesn’t exercise: a computed output with missing precision had started compiling. I reproduced it with a regression test and will restore the diagnostic before the final run.
+
+--- Assistant ---
+
+Refactored port metadata and ordering while keeping the eight-handler Strategy registry intact. **All 16 models produced byte-for-byte identical SQL before and after the change**, in both plain DuckDB and dbt modes.
+
+- `Port` is now an immutable, typed value object. The reader constructs it once, and the compiler and handlers use its fields for roles, expressions, defaults, and type comparisons. [Port definition](./powercenter/model.py)
+- `SortKey` owns direction, NULL placement, and case folding. `Stream` carries ordering through projections and renames. A surviving sort-key prefix can order output rows, but stateful numbering requires the complete order. [Stream and SortKey](./powercenter/transformations/streams.py)
+
+**Verification:** 116 tests passed. The one strict expected failure still documents the XML’s crossed margin and perishability fields. The standalone dbt integration test built all 16 models, checked their manifest dependencies, and matched every result against the independent expected rows. Strict mypy, Ruff lint, Ruff formatting, and `git diff --check` all passed.
+
+--- User ---
+
+Let's do the final submission check from a clean environment. Verify every documented command, run all tests and quality gates, and review the repository for secrets, local paths and unnecessary files.
+
+Make sure the actual agent conversation is included. Report anything missing against the original assignment. No new features or refactoring.
+
